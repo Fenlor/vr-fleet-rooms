@@ -1,0 +1,123 @@
+# VR Fleet Rooms stack for the lab box (one Linux machine on the VR network; spec: Hosting).
+# First-time setup: deploy/README.md. From this folder:
+#
+#   docker compose up -d --build                     # everything, plain HTTP
+#   docker compose --profile tls up -d --build       # plus HTTPS (Caddy)
+#
+# Settings come from deploy/.env (copy env.lab.example). The server, capture host and
+# LiveKit use the host's network: headsets connect to the box's own address, the capture host
+# reaches headsets over Wi-Fi ADB, and LiveKit media must advertise the box's LAN address.
+
+# Fixed project name, so volumes are vrfleet_adb-keys etc. whatever the folder is called.
+name: vrfleet
+
+services:
+  db:
+    image: postgres:18-alpine
+    container_name: vrfleet-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vrfleet
+      POSTGRES_DB: vrfleet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - vrfleet-pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vrfleet -d vrfleet"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  server:
+    build: { context: .., dockerfile: server/Dockerfile }
+    image: vrfleet-server
+    container_name: vrfleet-server
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://vrfleet:${POSTGRES_PASSWORD}@127.0.0.1:5433/vrfleet
+      # Headsets connect with plain ws:// until the agent supports wss (docs/design.md, Transport). With the tls
+      # profile, set HOST=127.0.0.1 once they do, so only Caddy is reachable.
+      HOST: ${SERVER_HOST:-0.0.0.0}
+      PORT: 8080
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?set SERVICE_TOKEN in .env}
+      ENROLMENT_SECRET: ${ENROLMENT_SECRET:?set ENROLMENT_SECRET in .env}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      CAPTURE_URL: http://127.0.0.1:8090
+      LIVEKIT_URL: ws://127.0.0.1:7880
+      LIVEKIT_PUBLIC_URL: ${LIVEKIT_PUBLIC_URL:?set LIVEKIT_PUBLIC_URL in .env (what dashboards connect to)}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY in .env}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in .env}
+      STREAM_MAX_SCREENS: ${STREAM_MAX_SCREENS:-40}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+
+  capture:
+    build: { context: .., dockerfile: capture/Dockerfile }
+    image: vrfleet-capture
+    container_name: vrfleet-capture
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      SERVER_URL: http://127.0.0.1:8080
+      SERVICE_TOKEN: ${SERVICE_TOKEN}
+      LIVEKIT_URL: ws://127.0.0.1:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      REARM: ${REARM:-on}
+    volumes:
+      # The capture host's ADB key: the only key the headsets trust (spec: Security). Keep it here
+      # and nowhere else; copying an existing adbkey in avoids re-authorising every headset.
+      - adb-keys:/root/.android
+      - capture-data:/data
+      # USB, so a docked headset can be re-armed; the cgroup rule allows hot-plugged devices.
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules:
+      - "c 189:* rmw"
+
+  livekit:
+    image: livekit/livekit-server:v1.13.7
+    container_name: vrfleet-livekit
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        bind_addresses: ["${LIVEKIT_BIND:-0.0.0.0}"]
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+          node_ip: ${LAN_IP:?set LAN_IP in .env (the box's address on the VR network)}
+        keys:
+          ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+        logging:
+          level: warn
+
+  # HTTPS for the dashboard and wss for LiveKit signalling, with Caddy's own certificate authority.
+  # Browsers (and later headsets) must trust its root certificate: see deploy/README.md.
+  caddy:
+    profiles: [tls]
+    image: caddy:2-alpine
+    container_name: vrfleet-caddy
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      VRFLEET_HOSTNAME: ${VRFLEET_HOSTNAME:?set VRFLEET_HOSTNAME in .env (the name or IP people browse to)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  vrfleet-pg:
+  adb-keys:
+  capture-data:
+  caddy-data:
+  caddy-config:

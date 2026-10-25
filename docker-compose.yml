@@ -1,0 +1,29 @@
+# Development database for the control server. It listens on 127.0.0.1:5433 so it doesn't clash
+# with a local Postgres on 5432. The lab box runs the full stack (server, capture host, LiveKit,
+# Postgres, optional Caddy) from deploy/docker-compose.yml instead.
+#
+#   docker compose up -d db
+#   docker compose down          # stop (data is kept in the vrfleet-pg volume)
+#
+# Settings come from .env next to this file (copy .env.example).
+services:
+  db:
+    image: postgres:18-alpine
+    container_name: vrfleet-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vrfleet
+      POSTGRES_DB: vrfleet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - vrfleet-pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vrfleet -d vrfleet"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  vrfleet-pg:

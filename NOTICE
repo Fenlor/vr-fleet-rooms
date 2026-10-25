@@ -1,0 +1,75 @@
+VR Fleet Rooms
+Copyright (C) 2026 Andrew Fenn
+
+Licensed under the GNU Affero General Public License, version 3 or (at your option) any later
+version (see LICENSE).
+
+This project uses the third-party software listed below. Each is the work of its own authors and is
+used under its own licence. All of these licences are compatible with the AGPL-3.0.
+
+
+Bundled through package managers
+--------------------------------
+
+Control server (server/)
+  Fastify, @fastify/static, @fastify/websocket   MIT
+  node-postgres (pg)                              MIT
+  ws                                              MIT
+  Zod                                             MIT
+  PGlite (@electric-sql/pglite)                   Apache-2.0
+
+Capture host (capture/)
+  Fastify, ws, Zod                                MIT
+
+Video publisher (capture/publisher/, Go)
+  LiveKit Server SDK for Go, LiveKit protocol     Apache-2.0
+  Pion WebRTC, Pion RTP                           MIT
+
+Dashboard (dashboard/)
+  React, React DOM                                MIT
+  LiveKit client SDK (livekit-client)             Apache-2.0
+  node-qrcode (qrcode)                            MIT
+
+Headset agent (agent/, Android)
+  kotlinx.serialization                           Apache-2.0
+  OkHttp                                          Apache-2.0
+  AndroidX Media3 (ExoPlayer, UI)                 Apache-2.0
+
+Development and test tools (TypeScript, Vite, Vitest, tsx, JUnit, Gradle) are used only to build and
+test, and are not part of the distributed software.
+
+
+Included in this repository
+---------------------------
+
+  Gradle Wrapper                                  Apache-2.0
+    agent/gradlew, agent/gradlew.bat, agent/gradle/wrapper/
+    Copyright the Gradle authors. https://gradle.org
+    Downloads Gradle to build the agent; not part of the agent app itself.
+
+
+Downloaded separately, not included in this repository
+--------------------------------------------------------
+
+  scrcpy server, Genymobile                       Apache-2.0
+    https://github.com/Genymobile/scrcpy
+    Pushed to each headset by the capture host to capture its screen.
+
+  LiveKit server                                  Apache-2.0
+    https://github.com/livekit/livekit
+
+  PostgreSQL                                      PostgreSQL License
+    https://www.postgresql.org
+
+  Caddy (optional, HTTPS for the lab server)      Apache-2.0
+    https://caddyserver.com
+
+The full licence texts are included with each package (for example in node_modules/<package>/LICENSE)
+and at the project links above.
+
+
+Trademarks
+----------
+
+Meta, Meta Quest and Horizon are trademarks of Meta Platforms, Inc. LiveKit is a trademark of
+LiveKit, Inc. This project is not affiliated with or endorsed by either company.

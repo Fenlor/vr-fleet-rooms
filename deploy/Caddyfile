@@ -1,0 +1,19 @@
+# TLS in front of the control server (dashboard, API, WebSockets) and LiveKit signalling.
+# `tls internal` uses Caddy's own certificate authority; its root certificate is in the caddy-data
+# volume at /data/caddy/pki/authorities/local/root.crt (deploy/README.md: trusting it).
+# If the organisation can issue a certificate for the box, replace `tls internal` with
+#   tls /certs/vrfleet.crt /certs/vrfleet.key
+# and mount the files.
+
+{$VRFLEET_HOSTNAME} {
+	tls internal
+	encode gzip
+	reverse_proxy 127.0.0.1:8080
+}
+
+# Dashboards connect to LiveKit here (LIVEKIT_PUBLIC_URL=wss://<hostname>:7443). Media still goes
+# straight to UDP 7882 / TCP 7881, encrypted by WebRTC itself.
+{$VRFLEET_HOSTNAME}:7443 {
+	tls internal
+	reverse_proxy 127.0.0.1:7880
+}

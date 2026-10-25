@@ -1,0 +1,16 @@
+# secrets and local settings
+.env
+
+# dependencies and build output
+node_modules/
+dist/
+__pycache__/
+capture/publisher/publisher
+capture/publisher/publisher.exe
+
+# runtime state and test media
+armed.json
+headset-setup.json
+
+# downloaded binaries
+tools/

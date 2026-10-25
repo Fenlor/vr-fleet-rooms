@@ -1,0 +1,37 @@
+{
+  "name": "vrfleet-server",
+  "version": "1.0.0",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "dev": "node --env-file-if-exists=../.env --watch --import tsx src/main.ts",
+    "start": "node --env-file-if-exists=../.env --import tsx src/main.ts",
+    "sim": "node --env-file-if-exists=../.env --import tsx sim/simulate.ts",
+    "users": "node --env-file-if-exists=../.env --import tsx src/cli/users.ts",
+    "test": "node --env-file-if-exists=../.env ./node_modules/vitest/vitest.mjs run",
+    "test:pglite": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "description": "VR Fleet Rooms control server",
+  "dependencies": {
+    "@electric-sql/pglite": "^0.5.8",
+    "@fastify/static": "^10.1.5",
+    "@fastify/websocket": "^11.3.3",
+    "fastify": "^5.12.5",
+    "pg": "^8.23.1",
+    "ws": "^8.22.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

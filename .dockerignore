@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+.git
+.env
+tools/
+agent/
+spikes/
+server/data/
+server/sim/.tokens.json
+armed.json
+__pycache__/
+*.docx
