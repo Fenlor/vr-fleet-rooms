@@ -9,6 +9,7 @@ set -euo pipefail
 LAN_IP="${1:?usage: setup.sh <LAN_IP> [STAFF_SUBNET]}"
 STAFF_SUBNET="${2:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/lib.sh"
 
 if [ "$(id -u)" != 0 ]; then echo "run with sudo" >&2; exit 1; fi
 
@@ -33,16 +34,8 @@ ufw default deny incoming
 ufw default allow outgoing
 ufw allow OpenSSH
 # Headsets and laptops on the VR network: control server, LiveKit signalling and media, HTTPS.
-VR_NET="$(ip -o -f inet addr show | awk -v ip="$LAN_IP" '$4 ~ "^"ip"/" {print $4}')"
-VR_NET="${VR_NET:-$LAN_IP/24}"
-for src in "$VR_NET" ${STAFF_SUBNET:+"$STAFF_SUBNET"}; do
-  ufw allow from "$src" to any port 8080 proto tcp
-  ufw allow from "$src" to any port 443 proto tcp
-  ufw allow from "$src" to any port 7880 proto tcp
-  ufw allow from "$src" to any port 7443 proto tcp
-  ufw allow from "$src" to any port 7881 proto tcp
-  ufw allow from "$src" to any port 7882 proto udp
-done
+# network.sh changes these when the box moves to another network.
+vr_firewall "$LAN_IP" "$STAFF_SUBNET"
 ufw --force enable
 
 echo "== deploy/.env"

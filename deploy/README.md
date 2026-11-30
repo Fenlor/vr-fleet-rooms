@@ -4,8 +4,10 @@ One Linux machine on the VR network runs the whole system in Docker Compose: con
 the dashboard), capture host, LiveKit and Postgres, plus Caddy for HTTPS if wanted (docs/design.md: Hosting).
 Nothing needs the cloud. For a Windows PC instead (no Docker), see [windows/README.md](windows/README.md).
 
-Not yet tried on real hardware: the files here are written but have only been checked for syntax
-(the development laptop has no Docker). Expect small fixes on the first run.
+How far this has been tried: the images build, and the whole stack has run under Docker Desktop
+with `check.sh`, `headsets.sh` (dry run) and `network.sh` against it. Not yet tried there: real
+headsets over the box's USB and Wi-Fi, and the firewall. `hotspot.sh` has only run against
+stand-ins for NetworkManager. Expect small fixes on a first real run.
 
 ## Hardware
 
@@ -82,6 +84,49 @@ A mini PC is enough. Avoid low-power 4-core chips (N100 class) for 40 headsets.
    Headsets set up for another server sign up again by themselves once they get this server's
    address and enrolment secret; remove their old entries in the dashboard.
 
+## Moving the box
+
+The box's address is in four places, and all of them must change when it joins another network:
+`LAN_IP` and `LIVEKIT_PUBLIC_URL` in `deploy/.env` (LiveKit tells dashboards where to fetch video),
+the firewall (open only to the box's own subnet), the server address each headset stores, and the
+headsets' Wi-Fi addresses that the re-arm loop remembers. Until they change, headsets don't connect
+and dashboards show no video.
+
+**Best: take the network with you,** so the address never changes. Set it up once, before the
+first move, and the box works the same anywhere. Nothing needs the internet.
+
+- **A travel router** (any small Wi-Fi 6 router) plugged into the box's Ethernet port, with the box
+  on a fixed address (a DHCP reservation in the router). It has more range and capacity than the
+  box's own Wi-Fi, and 5 GHz. Turn off "client isolation" or "AP isolation" if it has it.
+- **The box's own Wi-Fi as a hotspot:** `sudo ./deploy/hotspot.sh check`, then
+  `sudo ./deploy/hotspot.sh on <name>`. The box is then at `10.42.0.1` and hands out addresses
+  itself. It needs NetworkManager managing the Wi-Fi card. Ubuntu Desktop has that; Ubuntu Server
+  usually doesn't, and changing how the box's networking is set up can cut off SSH, so do it with
+  a screen and keyboard attached, well before an event. Many built-in cards can only host on
+  2.4 GHz (the script tries 5 GHz first), which is crowded at events, and the one radio carries the
+  headsets' video in and the dashboards' video out: fine for a few headsets and one or two
+  dashboards, not for a full fleet.
+
+Then, once:
+
+1. `sudo ./deploy/network.sh <the box's new address>` (`10.42.0.1` for the hotspot). It updates
+   `deploy/.env`, opens the firewall to the new subnet instead of the old one, makes the re-arm loop
+   forget the old headset addresses, recreates the containers and runs `check.sh`.
+2. Join each headset to the new Wi-Fi network. Headsets managed through HMS may only join networks
+   HMS pushes to them: check that before the day.
+3. Plug each headset in and run `./headsets.sh`: it gives the agent the new server address and turns
+   ADB over Wi-Fi back on.
+4. Dashboards (laptops, phones) join the same network and open `http://<new address>:8080`. Phones
+   may warn that the network has no internet and switch to mobile data: tell them to stay connected.
+
+Two-step sign-in codes don't need the internet, only the box's clock and the phone's, which keep
+time for days. `AUTH=off` in `deploy/.env` (then `docker compose up -d`) turns sign-in off for a
+closed demo network.
+
+When the box is on someone else's network instead, run step 1 with its address there, and steps 2
+to 4 again. Ask for a fixed address (DHCP reservation), and check the network lets devices reach
+each other (no client isolation).
+
 ## Moving from a development install
 
 A computer set up as in the top-level README's quick start (no Docker, often Windows) keeps its
@@ -128,6 +173,7 @@ settings.
 | --- | --- |
 | Status | `docker compose ps`, or `./check.sh` for everything |
 | Logs | `docker compose logs -f server` (or `capture`, `livekit`) |
+| Moved to another network | `sudo ./network.sh <new address>`, then each headset through `./headsets.sh` (Moving the box) |
 | Set up headsets | `./headsets.sh` (results in the capture container's `/data/headset-setup.json`) |
 | Headsets ADB sees | `docker compose exec capture adb devices -l` |
 | Update | `git pull && docker compose up -d --build` (database migrations run on start) |

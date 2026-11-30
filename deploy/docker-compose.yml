@@ -57,6 +57,9 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
       TRUST_PROXY: ${TRUST_PROXY:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      # AUTH=off: no sign-in (closed demo networks only). ADMIN_TOTP=optional: admins may skip two-step sign-in.
+      AUTH: ${AUTH:-}
+      ADMIN_TOTP: ${ADMIN_TOTP:-}
 
   capture:
     build: { context: .., dockerfile: capture/Dockerfile }
@@ -112,7 +115,9 @@ services:
     restart: unless-stopped
     network_mode: host
     environment:
-      VRFLEET_HOSTNAME: ${VRFLEET_HOSTNAME:?set VRFLEET_HOSTNAME in .env (the name or IP people browse to)}
+      # Not ${...:?}: Compose checks every service, profile or not, so a required value here would stop
+      # the stack without the tls profile from starting. Caddy refuses an empty name, in its logs.
+      VRFLEET_HOSTNAME: ${VRFLEET_HOSTNAME:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

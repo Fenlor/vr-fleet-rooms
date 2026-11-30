@@ -27,7 +27,7 @@ done
 lan="$(get LAN_IP)"
 if [ -n "$lan" ]; then
   if ip -o -f inet addr show | grep -q " $lan/"; then ok "LAN_IP $lan is one of this box's addresses"
-  else bad "LAN_IP $lan isn't an address of this box (ip -br addr)"
+  else bad "LAN_IP $lan isn't an address of this box. Moved to another network? sudo ./network.sh <new address> (ip -br addr lists them)"
   fi
 fi
 [ -f ../.env ] && warn "there is also a .env at the top of the repository: the lab stack reads only deploy/.env"
@@ -85,6 +85,26 @@ n_ok="$(grep -c $'\tdevice$' <<<"$devices" || true)"
 n_unauth="$(grep -c $'\tunauthorized$' <<<"$devices" || true)"
 ok "$n_ok headset link(s) up"
 [ "${n_unauth:-0}" -gt 0 ] && warn "$n_unauth headset(s) unauthorized: put each on and accept 'Allow USB debugging' (tick 'Always allow')"
+
+echo "== network"
+if [ "$(id -u)" = 0 ] && command -v ufw >/dev/null; then
+  . ./lib.sh
+  fw="$(ufw status 2>/dev/null || true)"
+  if ! grep -q "^Status: active" <<<"$fw"; then
+    warn "the firewall (ufw) is off"
+  elif [ -n "$lan" ]; then
+    net="$(vr_subnet "$lan")"
+    if grep -E "^8080/tcp +ALLOW( IN)? +" <<<"$fw" | grep -qF "$net"; then ok "firewall lets $net in"
+    else bad "the firewall doesn't let $net in (headsets and dashboards are blocked): sudo ./network.sh $lan"
+    fi
+  fi
+else
+  echo "  (run with sudo to check the firewall)"
+fi
+if command -v nmcli >/dev/null && nmcli -t -f NAME connection show --active 2>/dev/null | grep -qx vrfleet-hotspot; then
+  ok "hotspot vrfleet-hotspot is on"
+  [ "$lan" = "10.42.0.1" ] || warn "the hotspot is on but LAN_IP is $lan: sudo ./network.sh 10.42.0.1"
+fi
 
 echo "== LiveKit"
 if curl -fsS -m 5 http://127.0.0.1:7880 >/dev/null 2>&1; then ok "answers on :7880"
