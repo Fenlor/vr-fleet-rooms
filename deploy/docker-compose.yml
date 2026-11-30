@@ -67,6 +67,8 @@ services:
     environment:
       SERVER_URL: http://127.0.0.1:8080
       SERVICE_TOKEN: ${SERVICE_TOKEN}
+      # Only for headset setup (deploy/headsets.sh), which hands it to each new headset.
+      ENROLMENT_SECRET: ${ENROLMENT_SECRET}
       LIVEKIT_URL: ws://127.0.0.1:7880
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
@@ -74,6 +76,7 @@ services:
     volumes:
       # The capture host's ADB key: the only key the headsets trust (spec: Security). Keep it here
       # and nowhere else; copying an existing adbkey in avoids re-authorising every headset.
+      # Don't run adb on the box itself: with host networking it would share this server's port.
       - adb-keys:/root/.android
       - capture-data:/data
       # USB, so a docked headset can be re-armed; the cgroup rule allows hot-plugged devices.

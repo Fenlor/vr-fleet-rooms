@@ -64,5 +64,6 @@ else
 fi
 
 echo
-echo "Next (deploy/README.md): copy in the ADB key, then"
-echo "  cd $HERE && docker compose up -d --build"
+echo "Next (deploy/README.md): fill in deploy/.env, copy in an ADB key if you have one, then"
+echo "  cd $HERE && docker compose up -d --build && ./check.sh"
+echo "and set up the headsets with ./headsets.sh --apk <agent APK>"

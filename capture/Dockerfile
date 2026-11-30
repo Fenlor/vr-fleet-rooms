@@ -1,5 +1,6 @@
 # Capture host: ADB link to every headset, screen capture (scrcpy server + Go publisher), and the
-# dock re-arm loop (dock_rearm.py) that turns Wi-Fi ADB back on when a headset is plugged in.
+# dock re-arm loop (dock_rearm.py) that turns Wi-Fi ADB back on when a headset is plugged in,
+# and setup_headsets.py for first-time headset setup (deploy/headsets.sh).
 # Build from the repo root:
 #   docker build -f capture/Dockerfile -t vrfleet-capture .
 
@@ -27,6 +28,8 @@ RUN npm ci && npm cache clean --force
 COPY capture/src ./src
 COPY capture/tsconfig.json ./
 COPY dock_rearm.py /app/dock_rearm.py
+# Headset setup over USB on the lab box (deploy/headsets.sh), with this container's ADB key.
+COPY setup_headsets.py /app/setup_headsets.py
 COPY capture/docker-entrypoint.sh /usr/local/bin/vrfleet-capture
 COPY --from=publisher /out/publisher /app/tools/publisher
 COPY --from=scrcpy /out/ /app/tools/scrcpy/

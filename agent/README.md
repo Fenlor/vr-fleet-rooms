@@ -39,7 +39,8 @@ in server/data/dev-secrets.json). It registers a `JVMTEST-...` device in that se
 
 `setup_headsets.py` in the repository root does all of this for each headset you plug in by USB, then
 points the agent at this computer, switches on ADB over Wi-Fi and checks that the headset shows up on
-the server (`--dry-run` shows what it would do; `--help` for options). By hand:
+the server (`--dry-run` shows what it would do; `--help` for options). On the lab box, use
+`deploy/headsets.sh` instead, so the headsets trust the capture host's ADB key. By hand:
 
 1. Install: `adb install -r app-debug.apk` (or deploy it through your device-management service).
 2. Usage access, needed for the foreground app / on-task:

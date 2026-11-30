@@ -9,26 +9,38 @@ headset), this:
   2. installs the Fleet Agent APK if it isn't there (--reinstall to force)
   3. grants usage access and notifications
   4. warns about (or with --reset-wm-size, resets) a `wm size` override
-  5. opens the agent's status screen with this laptop's server URL (and the
-     enrolment secret from server/data/dev-secrets.json), which starts the agent
+  5. opens the agent's status screen with this machine's server URL and the
+     enrolment secret, which starts the agent
   6. turns on Wi-Fi ADB and connects (as dock_rearm.py does; recorded in armed.json)
   7. waits for the headset to show up online on the control server
 Then unplug it and plug in the next one. Each headset is handled once per plug-in;
 unplug and replug to retry. Results go to headset-setup.json; Ctrl+C prints a summary.
+While it runs, dock_rearm.py (same --state folder) leaves USB headsets alone.
 
-Run the control server with HOST=0.0.0.0 first, after joining the lab Wi-Fi.
+On a lab box, run it through deploy/headsets.sh (Docker: inside the capture container, with its
+ADB server and key) or deploy/windows/vrfleet.ps1 headsets (Windows: as the user the services
+run as). On a laptop, run the control
+server with HOST=0.0.0.0 first, after joining the lab Wi-Fi.
+
+The service token and enrolment secret come from --secrets (a JSON file with serviceToken and
+enrolmentSecret, or a .env file), otherwise each from the first of: SERVICE_TOKEN and
+ENROLMENT_SECRET in the environment, deploy/.env, deploy/windows/.env, .env,
+server/data/dev-secrets.json.
 
 Usage:
   python setup_headsets.py                  # watch for headsets
   python setup_headsets.py --dry-run        # show what would change, change nothing
 Options:
-  --server-url ws://IP:8080/ws/device   default: this laptop's IP on the headset's network
+  --server-url ws://IP:8080/ws/device   default: this machine's IP on the headset's network
   --api http://127.0.0.1:8080           where to check that headsets came online
+  --secrets FILE                        JSON or .env file with the service token and enrolment secret
   --apk PATH  --reinstall  --remove-old  --reset-wm-size  --no-secret  --no-wifi-adb
 """
 import argparse
 import json
+import os
 import socket
+import threading
 import sys
 import time
 import urllib.error
@@ -41,19 +53,80 @@ from dock_rearm import adb, booted, is_usb, list_devices, log, port_open, rearm,
 AGENT = "io.github.fenlor.vrfleet.agent"
 ROOT = Path(__file__).resolve().parent
 DEFAULT_APK = ROOT / "agent/app/build/outputs/apk/debug/app-debug.apk"
-DEFAULT_SECRETS = ROOT / "server/data/dev-secrets.json"
+DEV_SECRETS = ROOT / "server/data/dev-secrets.json"
+# Where the secrets are looked for, in order: (label, path) or (label, None) for the environment.
+SECRET_SOURCES = [("the environment", None), ("deploy/.env", ROOT / "deploy/.env"),
+                  ("deploy/windows/.env", ROOT / "deploy/windows/.env"), (".env", ROOT / ".env"),
+                  ("server/data/dev-secrets.json", DEV_SECRETS)]
+ENV_NAMES = {"serviceToken": ("SERVICE_TOKEN", "ADMIN_TOKEN"), "enrolmentSecret": ("ENROLMENT_SECRET",)}
+
+
+def read_env_file(path):
+    """KEY=value lines of a .env file (comments and blank lines skipped, surrounding quotes removed)."""
+    values = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
+
+
+def read_secrets_file(path):
+    """{serviceToken, enrolmentSecret} from a JSON file (dev-secrets.json style) or a .env file."""
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict):
+            return {k: data.get(k) or (data.get("adminToken") if k == "serviceToken" else None) for k in ENV_NAMES}
+    except ValueError:
+        pass
+    env = read_env_file(path)
+    return {k: next((env[n] for n in names if env.get(n)), None) for k, names in ENV_NAMES.items()}
+
+
+def load_secrets(path=None):
+    """Returns (secrets, sources): each secret from --secrets, or from the first source that has it."""
+    if path:
+        found = read_secrets_file(path)
+        return {k: v for k, v in found.items() if v}, {k: str(path) for k, v in found.items() if v}
+    secrets, sources = {}, {}
+    for label, file in SECRET_SOURCES:
+        if file is None:
+            found = {k: next((os.environ[n] for n in names if os.environ.get(n)), None) for k, names in ENV_NAMES.items()}
+        else:
+            try:
+                found = read_secrets_file(file)
+            except OSError:
+                continue
+        for k, v in found.items():
+            if v and k not in secrets:
+                secrets[k], sources[k] = v, label
+    return secrets, sources
 
 
 class Setup:
     def __init__(self, args):
         self.args = args
-        self.secrets = {}
+        self.secrets, self.sources = {}, {}
+        self.server_problem = None
         if not args.no_secret:
             try:
-                self.secrets = json.loads(Path(args.secrets).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                log(f"no secrets at {args.secrets}: the agent keeps the enrolment secret built into the APK, "
-                    "and headsets can't be checked on the server")
+                self.secrets, self.sources = load_secrets(args.secrets)
+            except (OSError, ValueError) as e:
+                raise SystemExit(f"can't read --secrets {args.secrets}: {e}")
+            for key, what in (("serviceToken", "service token"), ("enrolmentSecret", "enrolment secret")):
+                if key in self.secrets:
+                    log(f"{what} from {self.sources[key]}")
+            if "enrolmentSecret" not in self.secrets:
+                log("no enrolment secret found: the agent keeps the one built into the APK")
+            if "serviceToken" not in self.secrets:
+                log("no service token found: headsets can't be checked on the server")
+        self.pause_path = Path(args.state).with_name("rearm.pause")
         self.results_path = Path(args.results)
         try:
             self.results = json.loads(self.results_path.read_text(encoding="utf-8"))
@@ -90,15 +163,32 @@ class Setup:
         return [p for p in pkgs if p.endswith("vrfleet.agent") and p != AGENT]
 
     def server_devices(self):
+        """The server's device list, or None if it can't be asked (self.server_problem says why)."""
         token = self.secrets.get("serviceToken")
         if not token:
+            self.server_problem = "no service token"
             return None
-        req = urllib.request.Request(f"{self.args.api}/api/v1/devices", headers={"authorization": f"Bearer {token}"})
+        api = self.args.api
+        req = urllib.request.Request(f"{api}/api/v1/devices", headers={"authorization": f"Bearer {token}"})
         try:
             with urllib.request.urlopen(req, timeout=5) as res:
-                return json.loads(res.read().decode("utf-8"))
-        except (urllib.error.URLError, OSError, ValueError):
-            return None
+                devices = json.loads(res.read().decode("utf-8"))
+            self.server_problem = None
+            return devices
+        except urllib.error.HTTPError as e:  # before URLError: it is one
+            if e.code in (401, 403):
+                self.server_problem = (
+                    f"the control server at {api} answers but rejects the service token from "
+                    f"{self.sources.get('serviceToken')} (HTTP {e.code}). It isn't the server's SERVICE_TOKEN, so "
+                    "the enrolment secret from there is probably wrong too: pass the server's with --secrets")
+            else:
+                self.server_problem = f"the control server at {api} answered HTTP {e.code}"
+        except (urllib.error.URLError, OSError) as e:
+            self.server_problem = (f"the control server at {api} doesn't answer ({getattr(e, 'reason', e)}): "
+                                   "start it before the headsets")
+        except ValueError:
+            self.server_problem = f"the control server at {api} sent something that isn't JSON"
+        return None
 
     def server_url_for(self, headset_ip):
         if self.args.server_url:
@@ -141,6 +231,8 @@ class Setup:
                 return self.fail(serial, name, ip, f"uninstall {old}: {out}")
 
         if self.args.reinstall or not self.installed(serial, AGENT):
+            if not Path(self.args.apk).exists():
+                return self.fail(serial, name, ip, f"agent not installed and no APK at {self.args.apk}")
             log(f"{name}: installing {Path(self.args.apk).name}")
             code, out = self.change("install", "-r", str(self.args.apk), serial=serial, timeout=180)
             if code != 0 or (out and "Success" not in out):
@@ -188,7 +280,7 @@ class Setup:
             return True
         device_id = self.wait_online(ip)
         if device_id is None:
-            log(f"{name}: can't check the server ({self.args.api}); look for it in the dashboard")
+            log(f"{name}: can't check the server ({self.server_problem}); look for it in the dashboard")
             self.record(serial, ip=ip, status="set up, not checked")
         elif device_id:
             log(f"{name}: OK, online as {device_id}. Unplug it and plug in the next one")
@@ -224,15 +316,20 @@ class Setup:
 
     def run(self):
         apk = Path(self.args.apk)
-        if not apk.exists():
-            log(f"no APK at {apk}: build the agent first (agent/README.md)")
+        if apk.exists():
+            built = datetime.fromtimestamp(apk.stat().st_mtime)
+            log(f"APK {apk.name}, built {built:%d %b %H:%M}")
+        elif self.args.reinstall:
+            log(f"no APK at {apk}, and --reinstall needs one: build the agent first (agent/README.md)")
             return 1
-        built = datetime.fromtimestamp(apk.stat().st_mtime)
-        log(f"APK {apk.name}, built {built:%d %b %H:%M}")
+        else:
+            log(f"no APK at {apk}: headsets that don't have the agent yet will fail (build it: agent/README.md)")
         if self.server_devices() is None and self.secrets.get("serviceToken"):
-            log(f"WARNING: the control server at {self.args.api} doesn't answer: start it before the headsets")
+            log(f"WARNING: {self.server_problem}")
         if self.args.dry_run:
             log("DRY RUN: nothing on the headsets will change")
+        else:
+            self.pause_rearm()
         log("plug in a headset (accept 'Allow USB debugging' in it, tick 'Always allow'); Ctrl+C to stop")
 
         handled = set()   # serials done during the current plug-in
@@ -257,8 +354,26 @@ class Setup:
                 time.sleep(self.args.interval)
         except KeyboardInterrupt:
             pass
+        finally:
+            self.pausing = False
+            self.pause_path.unlink(missing_ok=True)
         self.summary()
         return 0
+
+    def pause_rearm(self):
+        """Keep rearm.pause (next to armed.json) fresh, so dock_rearm.py doesn't restart a headset's ADB
+        (adb tcpip) in the middle of an install. A stale file (we crashed) stops counting after 20 s."""
+        self.pausing = True
+
+        def beat():
+            while self.pausing:
+                try:
+                    self.pause_path.touch()
+                except OSError:
+                    pass
+                time.sleep(5)
+
+        threading.Thread(target=beat, daemon=True).start()
 
     def summary(self):
         if not self.results:
@@ -288,7 +403,8 @@ def main():
     ap.add_argument("--server-port", type=int, default=8080)
     ap.add_argument("--api", default="http://127.0.0.1:8080", help="control server, to check headsets came online")
     ap.add_argument("--apk", default=str(DEFAULT_APK))
-    ap.add_argument("--secrets", default=str(DEFAULT_SECRETS), help="enrolment secret and service token")
+    ap.add_argument("--secrets", help="JSON or .env file with the service token and enrolment secret "
+                                      "(default: environment, deploy/.env, deploy/windows/.env, .env, server/data/dev-secrets.json)")
     ap.add_argument("--no-secret", action="store_true", help="don't pass the enrolment secret or check the server")
     ap.add_argument("--reinstall", action="store_true", help="install the APK even if the agent is there")
     ap.add_argument("--remove-old", action="store_true", help="uninstall an agent found under another app id")

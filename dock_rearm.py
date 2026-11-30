@@ -5,6 +5,8 @@ Wi-Fi ADB (adb tcpip 5555) is lost on every reboot, but the USB authorisation
 survives. Run this on the capture host with the charging hub attached: whenever
 a headset appears over USB, it makes sure Wi-Fi ADB is on and connects to it.
 It also reconnects known headsets over Wi-Fi if their ADB link drops.
+While setup_headsets.py runs (it keeps rearm.pause next to the state file fresh), USB
+headsets are left to it, so their ADB isn't restarted in the middle of an install.
 
 Usage:
   python dock_rearm.py            # watch forever
@@ -127,6 +129,28 @@ def rearm(serial, model, port, armed, arm_only=False):
         log(f"{serial}: adb connect {ip}:{port} failed, will retry")
 
 
+def paused(pause_path, fresh=20):
+    """True while setup_headsets.py is running (it touches the file every 5 s)."""
+    try:
+        return time.time() - pause_path.stat().st_mtime < fresh
+    except OSError:
+        return False
+
+
+def load_state(state_path):
+    try:
+        return json.loads(state_path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def merge_state(armed, state_path):
+    """Take in headsets another process (setup_headsets.py) armed since we last looked."""
+    for serial, info in load_state(state_path).items():
+        if info.get("armedAt", "") > armed.get(serial, {}).get("armedAt", ""):
+            armed[serial] = info
+
+
 def reconnect_known(devices, port, armed, docked):
     """Reconnect headsets that were armed before but whose Wi-Fi link dropped."""
     for serial, info in armed.items():
@@ -151,10 +175,8 @@ def main():
     args = ap.parse_args()
 
     state_path = Path(args.state)
-    try:
-        armed = json.loads(state_path.read_text())
-    except (OSError, ValueError):
-        armed = {}
+    pause_path = state_path.with_name("rearm.pause")
+    armed = load_state(state_path)
 
     warned = set()
     log(f"watching for docked headsets (port {args.port}); Ctrl+C to stop")
@@ -162,6 +184,12 @@ def main():
         while True:
             devices = list_devices()
             docked = set()
+            merge_state(armed, state_path)
+            hold = paused(pause_path)
+            if hold:
+                notice("", "pause", "setup_headsets.py is running: leaving USB headsets to it")
+            else:
+                _noticed.discard(("", "pause"))
             for serial, (st, model) in devices.items():
                 if not is_usb(serial):
                     continue
@@ -172,7 +200,7 @@ def main():
                         log(f"{serial}: needs one-time 'Allow USB debugging' in the headset")
                         warned.add(serial)
                     continue
-                if st == "device":
+                if st == "device" and not hold:
                     warned.discard(serial)
                     docked.add(serial)
                     rearm(serial, model, args.port, armed, args.arm_only)

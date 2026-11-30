@@ -2,7 +2,7 @@
 
 One Linux machine on the VR network runs the whole system in Docker Compose: control server (with
 the dashboard), capture host, LiveKit and Postgres, plus Caddy for HTTPS if wanted (docs/design.md: Hosting).
-Nothing needs the cloud.
+Nothing needs the cloud. For a Windows PC instead (no Docker), see [windows/README.md](windows/README.md).
 
 Not yet tried on real hardware: the files here are written but have only been checked for syntax
 (the development laptop has no Docker). Expect small fixes on the first run.
@@ -33,27 +33,80 @@ A mini PC is enough. Avoid low-power 4-core chips (N100 class) for 40 headsets.
    creates `deploy/.env` with new secrets. Log out and in again (docker group).
 4. Edit `deploy/.env`:
    - `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` for the first admin.
-   - `ENROLMENT_SECRET`: the value the agent on the headsets was built with
-     (`vrfleet.enrolmentSecret` in `agent/local.properties`), or build a new agent with the new one.
-5. **ADB key.** Headsets only trust the computer that authorised them over USB. Either copy the
-   current capture host's key in (no re-authorising), or plug every headset in once and accept the
-   prompt. To copy it from the Windows laptop (`%USERPROFILE%\.android\adbkey` and `adbkey.pub`):
-   ```bash
-   docker volume create vrfleet_adb-keys
-   docker run --rm -v vrfleet_adb-keys:/k -v "$PWD":/src alpine \
-     sh -c 'cp /src/adbkey /src/adbkey.pub /k/ && chmod 600 /k/adbkey'
-   rm adbkey adbkey.pub
-   ```
-   Afterwards the key should exist only on the box (docs/design.md: Security and network).
-6. Start: `cd deploy && docker compose up -d --build`. Check: `docker compose ps`,
-   `docker compose logs -f server`.
+   - `ENROLMENT_SECRET`: headsets use it once to sign up. `deploy/headsets.sh` (step 8) hands it to
+     every headset it sets up, so the generated one is fine for a new deployment. Put the old value
+     here only for headsets you won't run through `headsets.sh`, such as an agent pushed through HMS
+     with the secret built in (`vrfleet.enrolmentSecret` in `agent/local.properties`).
+
+   The stack reads only `deploy/.env`. A `.env` at the top of the repository is for development
+   (see "Moving from a development install" below).
+5. **ADB key.** Headsets only trust the ADB key that authorised them over USB. On the box that key
+   lives in the Docker volume `vrfleet_adb-keys`, which is the capture container's `~/.android`. It
+   is not the `~/.android` of your user on the box, and `adb` doesn't need installing on the box:
+   it comes inside the capture image. Pick one:
+   - **New deployment:** do nothing. The capture container makes a key on first start, and each
+     headset accepts it once in step 8.
+   - **Keep headsets already authorised by another computer:** copy that computer's key in before
+     the first start, so they don't need accepting again. From Windows it's
+     `%USERPROFILE%\.android\adbkey` and `adbkey.pub`; copy both into the current folder on the box,
+     then:
+     ```bash
+     docker volume create vrfleet_adb-keys
+     docker run --rm -v vrfleet_adb-keys:/k -v "$PWD":/src alpine \
+       sh -c 'cp /src/adbkey /src/adbkey.pub /k/ && chmod 600 /k/adbkey'
+     rm adbkey adbkey.pub
+     ```
+     Afterwards the key should exist only on the box (docs/design.md: Security and network).
+
+   Don't run `adb` on the box itself. The capture container uses the host's network, so a second
+   ADB server would take the same port (5037) and answer with a different key: headsets then show
+   as `unauthorized` and no prompt appears. `adb kill-server` stops one.
+6. Start: `cd deploy && docker compose up -d --build`, then `./check.sh`. It checks the settings,
+   the containers, that the server accepts the service token, the ADB key and LiveKit, and prints
+   no secrets. Logs: `docker compose logs -f server`.
 7. Browse to `http://<box>:8080`, sign in as the first admin, set up two-step sign-in, change the
    password (top bar, your name), add instructors under Users. Remove the `INITIAL_ADMIN_*` lines.
-8. Point the agents at the box: build the agent with `vrfleet.serverUrl=ws://<box>:8080/ws/device`
-   and push it through HMS. Headsets enrolled with another server sign up again automatically with
-   the enrolment secret. Each headset still needs its one-time USB step (ADB authorisation, usage
-   access, ADB over Wi-Fi); `setup_headsets.py` does it, skipping the install when HMS already
-   installed the agent (`--server-url ws://<box>:8080/ws/device`).
+8. **Headsets.** Each one needs a one-time USB step: ADB authorisation, the agent, usage access, its
+   server address and ADB over Wi-Fi. Build the agent (agent/README.md; any build will do, since the
+   server address and enrolment secret are set here) and copy the APK to the box. Then:
+   ```bash
+   ./headsets.sh --apk ~/app-debug.apk        # in deploy/
+   ```
+   and plug the headsets into the box one at a time. Put each on when it's first plugged in and
+   accept "Allow USB debugging" (tick "Always allow"). It runs `setup_headsets.py` inside the capture
+   container, with that container's ADB server and key, the server's secrets from `deploy/.env`
+   and `ws://<LAN_IP>:8080/ws/device`. It waits until each headset shows up online. The APK is
+   kept, so next time `./headsets.sh` is enough. If HMS already installed the agent, the
+   install is skipped. `--dry-run` reads the headsets and changes nothing.
+
+   Headsets set up for another server sign up again by themselves once they get this server's
+   address and enrolment secret; remove their old entries in the dashboard.
+
+## Moving from a development install
+
+A computer set up as in the top-level README's quick start (no Docker, often Windows) keeps its
+settings in the top-level `.env`, its secrets in `server/data/dev-secrets.json`, its ADB key in the
+user's `.android` folder (`%USERPROFILE%\.android` on Windows), and its database in
+`server/data/pglite` (embedded) or a local Postgres. The stack here reads none of these. To move to a
+lab box:
+
+1. On the old computer, stop the server, capture host and LiveKit, so only one server is on the
+   network.
+2. **ADB key:** copy the old computer's `adbkey` and `adbkey.pub` to the box and into the volume as
+   in step 5, before the first start. The headsets then stay authorised.
+3. **Enrolment secret:** set `ENROLMENT_SECRET` in `deploy/.env` to `enrolmentSecret` from the old
+   computer's `server/data/dev-secrets.json`. That's the secret the headsets already hold, so they
+   can sign up to the new server by themselves. (Or keep the new one and run every headset through
+   `headsets.sh`, which hands it over.)
+4. **Server address:** the headsets point at `ws://<old computer>:8080/ws/device`. Either give the
+   box the old computer's address, and they find it without any change, or run each through
+   `headsets.sh`.
+5. **What isn't carried over:** the database (make the rooms again; headsets show up by themselves
+   once they connect) and `AUTH=off`. The box always has sign-in: the first admin comes from
+   `INITIAL_ADMIN_*` in step 4.
+
+Nothing else from the top-level `.env` is needed: `deploy/.env` has its own LiveKit and database
+settings.
 
 ## HTTPS
 
@@ -73,8 +126,10 @@ A mini PC is enough. Avoid low-power 4-core chips (N100 class) for 40 headsets.
 
 | Task | Command (in `deploy/`) |
 | --- | --- |
-| Status | `docker compose ps` |
+| Status | `docker compose ps`, or `./check.sh` for everything |
 | Logs | `docker compose logs -f server` (or `capture`, `livekit`) |
+| Set up headsets | `./headsets.sh` (results in the capture container's `/data/headset-setup.json`) |
+| Headsets ADB sees | `docker compose exec capture adb devices -l` |
 | Update | `git pull && docker compose up -d --build` (database migrations run on start) |
 | Users from the shell | `docker compose exec server npm run users -- list` (also `add`, `password`, `reset-totp`, `disable`, `enable`) |
 | Back up the database | `docker compose exec db pg_dump -U vrfleet vrfleet > vrfleet-$(date +%F).sql` |

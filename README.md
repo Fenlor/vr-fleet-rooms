@@ -106,7 +106,10 @@ gives them fake screens.
 ## Running it for real
 
 [deploy/README.md](deploy/README.md) sets up a dedicated Linux machine with Docker Compose: control
-server, capture host, LiveKit, PostgreSQL, and optionally Caddy for HTTPS.
+server, capture host, LiveKit, PostgreSQL, and optionally Caddy for HTTPS. There, headsets are set up
+with `deploy/headsets.sh` (it runs `setup_headsets.py` inside the capture container, with its ADB key),
+and `deploy/check.sh` checks the whole box. On a Windows PC, [deploy/windows/README.md](deploy/windows/README.md)
+installs it without Docker, as startup tasks, with `deploy/windows/vrfleet.ps1` for everything day to day.
 
 ## Security
 

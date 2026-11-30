@@ -9,6 +9,7 @@ capture/publisher/publisher
 capture/publisher/publisher.exe
 
 # runtime state and test media
+deploy/windows/data/
 armed.json
 headset-setup.json
 
