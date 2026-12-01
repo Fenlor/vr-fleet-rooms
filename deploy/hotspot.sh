@@ -1,25 +1,34 @@
 #!/usr/bin/env bash
 # Makes the box host its own Wi-Fi network for the headsets and dashboards, so it keeps the same
-# address (10.42.0.1) wherever it goes. Needs NetworkManager managing the Wi-Fi card (Ubuntu
-# Desktop has it; Ubuntu Server usually doesn't: see deploy/README.md, Moving the box). A small
-# travel router on the box's Ethernet port does the same job with more range and capacity.
+# address wherever it goes. Needs NetworkManager managing the Wi-Fi card (Ubuntu Desktop has it;
+# Ubuntu Server usually doesn't: see deploy/README.md, Moving the box). A small travel router on
+# the box's Ethernet port does the same job with more range and capacity.
 #
-#   sudo ./deploy/hotspot.sh check          can this box's Wi-Fi host a network?
-#   sudo ./deploy/hotspot.sh on <name>      create and start it (asks for a password, 8+ characters);
-#                                           it starts again by itself at boot
-#   sudo ./deploy/hotspot.sh off            stop and remove it
-# Then, the first time: sudo ./deploy/network.sh 10.42.0.1
+#   sudo ./deploy/hotspot.sh check               can this box's Wi-Fi host a network?
+#   sudo ./deploy/hotspot.sh on <name> [address] create and start it (asks for a password, 8+
+#                                                characters); it starts again by itself at boot.
+#                                                address: the box's own, e.g. 192.168.50.1 or
+#                                                192.168.50.1/24 (default 10.42.0.1/24). Devices
+#                                                that join get addresses on that subnet.
+#   sudo ./deploy/hotspot.sh address             print the hotspot's address
+#   sudo ./deploy/hotspot.sh off                 stop and remove it
+# Then, the first time: sudo ./deploy/network.sh hotspot
 # WIFI_IF=wlp2s0 picks the Wi-Fi card when there's more than one.
 set -euo pipefail
 
 CON="vrfleet-hotspot"
-ADDR="10.42.0.1/24"
+ADDR="10.42.0.1/24"   # default; on <name> <address> changes it
 cmd="${1:-check}"
 
 if [ "$(id -u)" != 0 ]; then echo "run with sudo" >&2; exit 1; fi
 command -v nmcli >/dev/null || {
   echo "NetworkManager (nmcli) isn't installed: use a travel router, or see deploy/README.md (Moving the box)" >&2
   exit 1
+}
+
+# The running hotspot's address (no prefix), or nothing.
+current_ip() {
+  nmcli -g ipv4.addresses connection show "$CON" 2>/dev/null | sed 's/[,/].*//' | head -n 1
 }
 
 wifi_if() {
@@ -54,14 +63,27 @@ check() {
   else
     echo "  warn  iw not installed (sudo apt install iw): can't check AP mode"
   fi
-  if nmcli -t -f NAME,DEVICE connection show --active | grep -q "^$CON:"; then echo "  ok    $CON is on, at ${ADDR%/*}"; fi
+  if nmcli -t -f NAME,DEVICE connection show --active | grep -q "^$CON:"; then echo "  ok    $CON is on, at $(current_ip)"; fi
   return $ok
 }
 
 case "$cmd" in
   check) check ;;
+  address)
+    ip="$(current_ip)"
+    [ -n "$ip" ] || { echo "no hotspot: sudo ./deploy/hotspot.sh on <name> [address]" >&2; exit 1; }
+    echo "$ip"
+    ;;
   on)
-    ssid="${2:?usage: sudo ./deploy/hotspot.sh on <name>}"
+    ssid="${2:?usage: sudo ./deploy/hotspot.sh on <name> [address]}"
+    if [ -n "${3:-}" ]; then
+      ADDR="$3"
+      [[ "$ADDR" == */* ]] || ADDR="$ADDR/24"
+      if ! [[ "$ADDR" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]]; then
+        echo "'$3' isn't an address like 192.168.50.1 or 192.168.50.1/24" >&2
+        exit 1
+      fi
+    fi
     read -rsp "Password for '$ssid' (8 or more characters): " psk; echo
     [ "${#psk}" -ge 8 ] || { echo "too short" >&2; exit 1; }
     check || { echo "fix the above first" >&2; exit 1; }
@@ -86,7 +108,7 @@ case "$cmd" in
       ufw allow in on "$ifc" to any port 53 comment "VR Fleet hotspot DNS" >/dev/null
     fi
     echo "Hotspot '$ssid' on $ifc, $band, box at ${ADDR%/*}. It starts again at boot."
-    echo "The first time: sudo $(dirname "$0")/network.sh ${ADDR%/*}"
+    echo "The first time, or after changing the address: sudo $(dirname "$0")/network.sh hotspot"
     ;;
   off)
     ifc="$(wifi_if)"
@@ -96,5 +118,5 @@ case "$cmd" in
       ufw --force delete allow in on "$ifc" to any port 53 >/dev/null 2>&1 || true
     fi
     ;;
-  *) echo "usage: sudo ./deploy/hotspot.sh check | on <name> | off" >&2; exit 1 ;;
+  *) echo "usage: sudo ./deploy/hotspot.sh check | on <name> [address] | address | off" >&2; exit 1 ;;
 esac

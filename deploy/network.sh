@@ -2,7 +2,8 @@
 # Moves the lab box to another network. Run it once the box has its address on the new network
 # (or its own hotspot: deploy/hotspot.sh), from anywhere:
 #   sudo ./deploy/network.sh <LAN_IP> [STAFF_SUBNET]
-# e.g. sudo ./deploy/network.sh 10.42.0.1
+#   sudo ./deploy/network.sh hotspot      the address of the box's own hotspot (hotspot.sh)
+# e.g. sudo ./deploy/network.sh 192.168.1.20
 #
 # It sets LAN_IP (and LIVEKIT_PUBLIC_URL) in deploy/.env, opens the firewall to the new subnet
 # instead of the old one, forgets the headsets' old Wi-Fi addresses, recreates the containers and
@@ -15,8 +16,13 @@ cd "$HERE"
 
 NEW="${1:-}"
 STAFF_SUBNET="${2:-}"
+if [ "$NEW" = "hotspot" ]; then
+  NEW="$(nmcli -g ipv4.addresses connection show vrfleet-hotspot 2>/dev/null | sed 's/[,/].*//' | head -n 1 || true)"
+  [ -n "$NEW" ] || { echo "no hotspot: sudo ./deploy/hotspot.sh on <name> [address]" >&2; exit 1; }
+  echo "the hotspot's address: $NEW"
+fi
 if [ -z "$NEW" ]; then
-  echo "usage: sudo ./deploy/network.sh <LAN_IP> [STAFF_SUBNET]. This box's addresses:" >&2
+  echo "usage: sudo ./deploy/network.sh <LAN_IP> [STAFF_SUBNET] | hotspot. This box's addresses:" >&2
   ip -o -f inet addr show | awk '$2 != "lo" { print "  " $2 "  " $4 }' >&2
   exit 1
 fi

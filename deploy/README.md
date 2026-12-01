@@ -99,8 +99,9 @@ first move, and the box works the same anywhere. Nothing needs the internet.
   on a fixed address (a DHCP reservation in the router). It has more range and capacity than the
   box's own Wi-Fi, and 5 GHz. Turn off "client isolation" or "AP isolation" if it has it.
 - **The box's own Wi-Fi as a hotspot:** `sudo ./deploy/hotspot.sh check`, then
-  `sudo ./deploy/hotspot.sh on <name>`. The box is then at `10.42.0.1` and hands out addresses
-  itself. It needs NetworkManager managing the Wi-Fi card. Ubuntu Desktop has that; Ubuntu Server
+  `sudo ./deploy/hotspot.sh on <name> [address]`. The box takes the address you give
+  (`192.168.50.1`, say; `10.42.0.1` if you leave it out) and hands out addresses on that subnet
+  itself. `sudo ./deploy/hotspot.sh address` shows it later. It needs NetworkManager managing the Wi-Fi card. Ubuntu Desktop has that; Ubuntu Server
   usually doesn't, and changing how the box's networking is set up can cut off SSH, so do it with
   a screen and keyboard attached, well before an event. Many built-in cards can only host on
   2.4 GHz (the script tries 5 GHz first), which is crowded at events, and the one radio carries the
@@ -109,7 +110,8 @@ first move, and the box works the same anywhere. Nothing needs the internet.
 
 Then, once:
 
-1. `sudo ./deploy/network.sh <the box's new address>` (`10.42.0.1` for the hotspot). It updates
+1. `sudo ./deploy/network.sh <the box's new address>` (`sudo ./deploy/network.sh hotspot` for the
+   hotspot: it looks the address up). It updates
    `deploy/.env`, opens the firewall to the new subnet instead of the old one, makes the re-arm loop
    forget the old headset addresses, recreates the containers and runs `check.sh`.
 2. Join each headset to the new Wi-Fi network. Headsets managed through HMS may only join networks

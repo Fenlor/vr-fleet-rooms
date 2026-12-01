@@ -102,8 +102,9 @@ else
   echo "  (run with sudo to check the firewall)"
 fi
 if command -v nmcli >/dev/null && nmcli -t -f NAME connection show --active 2>/dev/null | grep -qx vrfleet-hotspot; then
-  ok "hotspot vrfleet-hotspot is on"
-  [ "$lan" = "10.42.0.1" ] || warn "the hotspot is on but LAN_IP is $lan: sudo ./network.sh 10.42.0.1"
+  hs="$(nmcli -g ipv4.addresses connection show vrfleet-hotspot 2>/dev/null | sed 's/[,/].*//' | head -n 1)"
+  ok "hotspot vrfleet-hotspot is on, at $hs"
+  [ "$lan" = "$hs" ] || warn "the hotspot is on but LAN_IP is $lan (headsets on the hotspot won't find the box): sudo ./network.sh hotspot"
 fi
 
 echo "== LiveKit"
