@@ -334,9 +334,11 @@ class Setup:
 
         handled = set()   # serials done during the current plug-in
         warned = set()
+        noticed = {}      # what the USB bus shows vs what adb shows, so a silent plug-in gets explained
         try:
             while True:
                 devices = list_devices()
+                self.explain_silence(devices, noticed)
                 usb = {s: v for s, v in devices.items() if is_usb(s) and (self.args.any_model or v[1].startswith("Quest"))}
                 handled &= set(usb)  # unplugged headsets get handled again next time
                 warned &= set(usb)
@@ -359,6 +361,39 @@ class Setup:
             self.pause_path.unlink(missing_ok=True)
         self.summary()
         return 0
+
+    def explain_silence(self, devices, noticed):
+        """Say something when a headset is on the USB bus but adb doesn't list it, or lists it in a state
+        this script ignores. Otherwise a plug-in that goes wrong looks the same as no plug-in at all."""
+        on_bus = quest_usb_count()
+        listed_usb = [s for s in devices if is_usb(s)]
+        for serial, (st, model) in devices.items():
+            if is_usb(serial) and st not in ("device", "unauthorized") and noticed.get(serial) != st:
+                noticed[serial] = st
+                hint = {"offline": "unplug and replug it, and put it on to wake it",
+                        "no permissions": "adb can't open the USB device (udev rules, or the container's USB access)"}.get(st, "")
+                log(f"{serial[-4:].upper()} ({serial}): adb lists it as '{st}', skipping it" + (f": {hint}" if hint else ""))
+            elif is_usb(serial) and st == "device" and not (self.args.any_model or model.startswith("Quest")) \
+                    and noticed.get(serial) != model:
+                noticed[serial] = model
+                log(f"{serial}: model '{model}' isn't a Quest, skipping it (--any-model to include it)")
+        missing = on_bus is not None and on_bus > len(listed_usb)
+        if not missing:
+            noticed.pop("bus", None)
+            return
+        since = noticed.setdefault("bus", time.time())
+        if time.time() - since < 6 or noticed.get("bus-warned"):
+            return
+        noticed["bus-warned"] = True
+        log(f"the USB bus shows {on_bus} Meta headset(s) but adb sees {len(listed_usb)}. Restarting adb to rescan "
+            "(inside Docker, adb often misses hot-plugged devices)")
+        adb("kill-server")
+        time.sleep(1)
+        adb("start-server")
+        if len([s for s in list_devices() if is_usb(s)]) <= len(listed_usb):
+            log("still not listed. Check: a data cable (not charge-only), the headset is on, and Developer Mode "
+                "is on for it in the Meta Horizon phone app (without it the headset never asks 'Allow USB "
+                "debugging'). On the box: lsusb | grep 2833; docker compose exec capture adb devices -l")
 
     def pause_rearm(self):
         """Keep rearm.pause (next to armed.json) fresh, so dock_rearm.py doesn't restart a headset's ADB
@@ -385,6 +420,16 @@ class Setup:
                   + (f" ({r['deviceId']})" if r.get("deviceId") else ""))
         ok = sum(1 for r in self.results.values() if r.get("status") == "ok")
         print(f"\n{ok} of {len(self.results)} online. Results in {self.results_path}")
+
+
+def quest_usb_count():
+    """Number of Meta/Oculus (vendor 2833) USB devices the kernel sees, or None if /sys can't say."""
+    base = Path("/sys/bus/usb/devices")
+    try:
+        return sum(1 for d in base.iterdir()
+                   if (d / "idVendor").exists() and (d / "idVendor").read_text().strip() == "2833")
+    except OSError:
+        return None
 
 
 def local_ip_towards(ip):
