@@ -79,10 +79,44 @@ A mini PC is enough. Avoid low-power 4-core chips (N100 class) for 40 headsets.
    container, with that container's ADB server and key, the server's secrets from `deploy/.env`
    and `ws://<LAN_IP>:8080/ws/device`. It waits until each headset shows up online. The APK is
    kept, so next time `./headsets.sh` is enough. If HMS already installed the agent, the
-   install is skipped. `--dry-run` reads the headsets and changes nothing.
+   install is skipped. `--dry-run` reads the headsets and changes nothing. If nothing happens when a headset is
+   plugged in, see Headset setup troubleshooting below.
 
    Headsets set up for another server sign up again by themselves once they get this server's
    address and enrolment secret; remove their old entries in the dashboard.
+
+## Headset setup troubleshooting
+
+`./headsets.sh` prints nothing until adb lists a headset, so most problems look like "I plugged it in
+and nothing happened". Work down this list. Two commands show what is going on:
+
+```bash
+lsusb | grep 2833                              # on the box: does the kernel see a Meta headset?
+docker compose exec capture adb devices -l     # in deploy/: what does adb inside the container see?
+```
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `lsusb` shows no `2833` device | Charge-only cable, bad port or hub, headset off or asleep | Use a data cable (the one that came with the headset), try another port without a hub, put the headset on to wake it |
+| `lsusb` shows it, the headset never asks "Allow USB debugging" | Developer Mode is off for that headset | In the Meta Horizon phone app: Menu, Devices, the headset, Headset settings, Developer Mode on (needs a Meta developer account). Reboot the headset, replug |
+| `lsusb` shows it, `adb devices -l` is empty | adb in Docker misses hot-plugged devices (no udev events in the container) | The script now restarts adb itself after 6 s. By hand: `docker compose exec capture adb kill-server`, then `adb devices -l` again. If that is the fix every time, plug the headset in before starting `headsets.sh` |
+| Script says `unauthorized` | Prompt not accepted, or the headset trusts another ADB key | Put the headset on, accept "Allow USB debugging", tick "Always allow". If no prompt comes: headset Settings, System, Developer, Revoke USB debugging authorisations, then replug |
+| `unauthorized` even after accepting | An adb server on the box itself is answering with its own key (it shares the port, host networking) | `adb kill-server` on the box, and `sudo apt remove adb` if it isn't needed. `headsets.sh` refuses to start when it finds one |
+| `offline` | Stale connection or the headset is asleep | Unplug, put the headset on, replug. `docker compose exec capture adb kill-server` |
+| `no permissions` | Container can't open the USB device | Check `docker compose exec capture ls -l /dev/bus/usb/*/`. Recreate the container (`docker compose up -d --force-recreate capture`) so the USB mount and cgroup rule apply. As a last resort add `privileged: true` to `capture` |
+| "the capture container isn't running" | Stack not started | `cd deploy && docker compose up -d`, then `./check.sh` |
+| "no deploy/.env" | Setup not run | `sudo ./deploy/setup.sh <LAN_IP>` |
+| "an adb server is running on the box itself" | A host adb process | `adb kill-server` on the box |
+| "skipped, has an agent under another app id" | An older build of the agent is installed | Rerun with `--remove-old`; remove the old entry in the dashboard afterwards |
+| "agent not installed and no APK" | First run without an APK | `./headsets.sh --apk ~/app-debug.apk` |
+| "can't check the server" or "rejects the service token" | Server down, or `deploy/.env` secrets differ from the running server's | `./check.sh`, `docker compose logs server`; recreate the containers after editing `.env` |
+| "not online on the server after 30 s" | Headset can't reach `ws://<LAN_IP>:8080/ws/device` (wrong Wi-Fi, wrong `LAN_IP`, firewall), or a prompt is open in the headset | Join the headset to the VR network's Wi-Fi, check `LAN_IP` in `.env`, `sudo ufw status` (allow 8080), close any dialog in the headset, replug |
+| "WARNING Wi-Fi ADB not on yet" | `adb tcpip` didn't take | Leave the script running: `dock_rearm.py` keeps trying. Check the headset and box are on the same network |
+| A headset is skipped on a second run | Each headset is handled once per plug-in | Unplug and replug it |
+| `sudo` needed for docker | User not in the `docker` group | Run with `sudo`, or `sudo usermod -aG docker $USER` and log in again |
+
+If none of this explains it, send the output of `lsusb | grep 2833`, `docker compose exec capture adb devices -l`
+and `docker compose logs --tail 50 capture`.
 
 ## Moving the box
 
